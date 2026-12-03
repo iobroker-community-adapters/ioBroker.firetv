@@ -76,6 +76,9 @@ Client.prototype.getIP = function (id, cb) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 const fireTVs = {};
 let g_client;
+let unloading = false;
+let trackTimer;
+let startTimer;
 const isWin = process.platform === 'win32';
 
 const knownAppPathes = {
@@ -209,9 +212,30 @@ function closeAllFireTVs() {
 }
 
 function onUnload(callback) {
+    unloading = true;
+    trackTimer && clearTimeout(trackTimer);
+    trackTimer = null;
+    startTimer && clearTimeout(startTimer);
+    startTimer = null;
+    adapter.setState('info.connection', false, true);
     closeAllFireTVs();
-    g_client.close();
+    g_client && typeof g_client.close === 'function' && g_client.close();
     callback && callback();
+}
+
+function updateConnection() {
+    if (unloading) {
+        return;
+    }
+    let connected = false;
+    for (const i in fireTVs) {
+        const ftv = fireTVs[i];
+        if (ftv.client && ftv.client.id && ftv.online) {
+            connected = true;
+            break;
+        }
+    }
+    adapter.setState('info.connection', connected, true);
 }
 
 function new_g_client() {
@@ -235,9 +259,24 @@ function trackDevices() {
             ftv.updatePowerState();
             ftv.updateAudioPlaying();
             ftv.updateState();
+            updateConnection();
         }
+        return ftv;
     }
 
+    function restart() {
+        if (unloading || trackTimer) {
+            return;
+        }
+        trackTimer = setTimeout(() => {
+            trackTimer = null;
+            trackDevices();
+        }, 30000);
+    }
+
+    if (unloading) {
+        return;
+    }
     new_g_client();
     g_client
         .trackDevices()
@@ -247,15 +286,21 @@ function trackDevices() {
                 adapter.log.debug(`Device ${device.id} + type=${device.type} was plugged in`);
             });
             tracker.on('remove', function (device) {
-                set(device, false);
+                const ftv = set(device, false);
+                ftv && ftv.scheduleReconnect();
                 adapter.log.debug(`Device ${device.id} was unplugged`);
+            });
+            tracker.on('error', function (err) {
+                adapter.log.debug(`Tracking error: ${err && err.message}`);
             });
             tracker.on('end', function () {
                 adapter.log.debug('Tracking stopped');
+                restart();
             });
         })
         .catch(function (err) {
             adapter.log.debug(`Something went wrong:${err.message}`);
+            restart();
         });
 }
 
@@ -270,13 +315,50 @@ const FireTV = function (entry) {
 };
 
 FireTV.prototype.startClient = function (cb) {
-    this.client = adb.createClient({ bin: adapter.config.adbPath, host: '127.0.0.1' });
+    if (!this.client) {
+        this.client = adb.createClient({ bin: adapter.config.adbPath, host: '127.0.0.1' });
+    }
+    this.connect(cb);
+};
+
+FireTV.prototype.scheduleReconnect = function () {
+    if (unloading || this.closed || this.reconnectTimer) {
+        return;
+    }
+    this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = null;
+        this.connect();
+    }, 30000);
+};
+
+FireTV.prototype.connect = function (cb) {
+    if (unloading || this.closed || !this.client) {
+        return cb && cb();
+    }
     this.client.connect(this.id, 5555, (err, id) => {
-        if (err || !id) {
-            adapter.log.error(`can not connect to ${this.id} Error=${err.message}`);
-            return;
+        if (unloading || this.closed || !this.client) {
+            return cb && cb();
         }
+        if (err || !id) {
+            const msg = `can not connect to ${this.id} Error=${err ? err.message : 'no device id'}`;
+            if (this.connectFailed) {
+                adapter.log.warn(msg);
+            } else {
+                adapter.log.error(msg);
+            }
+            this.connectFailed = true;
+            this.client.id = undefined;
+            this.setOnline(false);
+            updateConnection();
+            this.scheduleReconnect();
+            return cb && cb();
+        }
+        this.connectFailed = false;
+        this.reconnectTimer && clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
         this.client.id = id;
+        this.setOnline(true);
+        updateConnection();
         this.client.getState(id, (err, state) => {
             adapter.log.debug(`Connected to ${this.id} id=${id}${!err && state ? ` state=${state}` : ''}`);
             this.updateState(state);
@@ -302,8 +384,8 @@ FireTV.prototype.startClient = function (cb) {
         });
         this.updatePowerState();
         this.updateAudioPlaying();
+        cb && cb();
     });
-    cb && cb();
 };
 
 FireTV.prototype.createStates = function (cb) {
@@ -319,13 +401,16 @@ FireTV.prototype.createStates = function (cb) {
 };
 
 FireTV.prototype.close = function () {
+    this.closed = true;
+    this.reconnectTimer && clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
     if (this.client && this.client.id) {
         this.client.disconnect(this.client.id).catch(function (err) {
             adapter.log.debug(`Something went wrong:${err.message}`);
         });
         this.client.kill(function (err) {
             if (err) {
-                adapter.log(`error killing adb server: ${err.message}`);
+                adapter.log.warn(`error killing adb server: ${err.message}`);
             }
         });
         this.client = undefined;
@@ -341,6 +426,7 @@ FireTV.prototype.getAPILevel = function (cb) {
 };
 
 FireTV.prototype.setOnline = function (online) {
+    this.online = !!online;
     this.dev.setImmediately(usedStateNames.online.n, !!online);
 };
 
@@ -726,12 +812,40 @@ function prepareDevices(cb) {
     });
 }
 
+function startAdbServer(cb, tries) {
+    tries = tries || 0;
+    new_g_client();
+    // the first command starts the adb server once, if it is not running yet
+    g_client.version((err, version) => {
+        if (unloading) {
+            return;
+        }
+        if (err) {
+            if (tries < 3) {
+                startTimer = setTimeout(() => {
+                    startTimer = null;
+                    startAdbServer(cb, tries + 1);
+                }, 2000);
+                return;
+            }
+            adapter.log.warn(`can not start adb server: ${err.message}`);
+        } else {
+            adapter.log.debug(`adb server version: ${version}`);
+        }
+        cb && cb();
+    });
+}
+
 function main() {
     normalizeConfig();
-    prepareDevices();
+    adapter.setState('info.connection', false, true);
 
-    soef.deleteOrphanedDevices('ip', adapter.config.devices);
-    checkIP(() => startFireTVs(() => trackDevices()));
+    startAdbServer(() => {
+        prepareDevices();
+
+        soef.deleteOrphanedDevices('ip', adapter.config.devices);
+        checkIP(() => startFireTVs(() => trackDevices()));
+    });
 
     adapter.subscribeStates('*');
     // adapter.subscribeObjects('*');

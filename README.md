@@ -36,6 +36,7 @@ Alternatively, you can use *adbLink*
     ### **WORK IN PROGRESS** 
 -->
 ### **WORK IN PROGRESS**
+- (GermanBluefox) Start the adb server only once, reconnect to Fire TV devices automatically and add `info.connection` (#233)
 - (copilot) Adapter requires node.js >= 22.19.0 now
 - (copilot) Adapter requires node.js >= 22 now
 

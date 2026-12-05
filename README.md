@@ -44,10 +44,9 @@ The web component `<iob-firetv-remote>` ("Fire TV remote") is a complete remote 
     ### **WORK IN PROGRESS** 
 -->
 ### **WORK IN PROGRESS**
+- (copilot) Adapter requires node.js >= 22.19.0 now
 - (bluefox) Added the device manager: Fire TVs can be found, added, controlled and managed in the "Devices" tab of the instance
 - (bluefox) Added the widget "Fire TV remote" for vis-2, devices, Aura and admin
-- (copilot) Adapter requires node.js >= 22.19.0 now
-- (copilot) Adapter requires node.js >= 22 now
 - (bluefox) The adapter was refactored to TypeScript
 - (bluefox) The configuration dialog was migrated to JSON config. The button "Find devices" adds the Fire TVs found in the network to the device list
 - (bluefox) The adapter supports the compact mode now. It cannot be installed directly from GitHub anymore, only from npm

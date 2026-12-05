@@ -1,0 +1,13 @@
+{
+    "Fire TV adapter settings": "Налаштування адаптера Fire TV",
+    "Path to the adb executable": "Шлях до виконуваного файлу adb",
+    "Only necessary if adb is not in the PATH": "Потрібно, лише якщо adb не вказано в PATH",
+    "Download ADB": "Завантажити ADB",
+    "Devices": "Пристрої",
+    "Find devices": "Знайти пристрої",
+    "Searches the local network for Fire TV devices and adds the new ones to the list. The instance must be running.": "Шукає пристрої Fire TV у локальній мережі та додає нові до списку. Екземпляр має бути запущений.",
+    "Cannot find any new device": "Нових пристроїв не знайдено",
+    "Active": "Активний",
+    "Name": "Ім'я",
+    "IP": "IP"
+}

@@ -1,0 +1,13 @@
+{
+    "Fire TV adapter settings": "Configurações do adaptador Fire TV",
+    "Path to the adb executable": "Caminho para o executável adb",
+    "Only necessary if adb is not in the PATH": "Necessário apenas se o adb não estiver no PATH",
+    "Download ADB": "Baixar ADB",
+    "Devices": "Dispositivos",
+    "Find devices": "Procurar dispositivos",
+    "Searches the local network for Fire TV devices and adds the new ones to the list. The instance must be running.": "Procura dispositivos Fire TV na rede local e adiciona os novos à lista. A instância deve estar em execução.",
+    "Cannot find any new device": "Nenhum dispositivo novo encontrado",
+    "Active": "Ativo",
+    "Name": "Nome",
+    "IP": "IP"
+}

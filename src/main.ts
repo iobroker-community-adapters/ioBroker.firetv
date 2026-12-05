@@ -1,0 +1,416 @@
+﻿import { EOL } from 'node:os';
+import { normalize } from 'node:path';
+import * as utils from '@iobroker/adapter-core';
+import { createClient, util as adbUtil } from 'adbkit';
+import type { Client, Device, Tracker } from 'adbkit';
+import Mdns from 'mdns-discovery';
+import { FireTv } from './lib/fireTv';
+import type { FireTvDeviceConfig } from './lib/types';
+import {
+    DEFAULT_MINIMAL_ADB_AND_FASTBOOT,
+    existFile,
+    findAdbInPath,
+    IS_WIN,
+    normalizedName,
+    removeDuplicateIps,
+} from './lib/utils';
+
+/** mDNS service announced by Fire TVs */
+const MDNS_SERVICE = '_amzn-wplay._tcp.local';
+const MDNS_FIND = 'amzn.dmgr:';
+
+/** Serial of a device connected over TCP: `192.168.1.5:5555`. Everything else is connected via USB. */
+const RE_TCP_SERIAL = /^\d*\.\d*\.\d*\.\d*:\d*$/;
+
+class FireTvAdapter extends utils.Adapter {
+    /** The started devices, by the id of their device object */
+    private readonly fireTVs: Record<string, FireTv> = {};
+    /** Client for everything that does not belong to one device: USB devices and the device tracker */
+    private client: Client | null = null;
+    private tracker: Tracker | null = null;
+    private readonly discoveries = new Set<Mdns.Instance>();
+    private unloading = false;
+
+    public constructor(options: Partial<utils.AdapterOptions> = {}) {
+        super({ ...options, name: 'firetv' });
+
+        this.on('ready', () => this.onReady());
+        this.on('stateChange', (id, state) => this.onStateChange(id, state));
+        this.on('message', obj => this.onMessage(obj));
+        this.on('unload', callback => this.onUnload(callback));
+    }
+
+    private async onReady(): Promise<void> {
+        if (!Array.isArray(this.config.devices)) {
+            this.config.devices = [];
+        }
+
+        this.normalizeConfig();
+        void this.prepareUsbDevices();
+        void this.deleteOrphanedDevices();
+        this.checkIP();
+
+        await this.subscribeStatesAsync('*');
+    }
+
+    private onStateChange(id: string, state: ioBroker.State | null | undefined): void {
+        if (!state || state.ack) {
+            return;
+        }
+        // <namespace>.<device>.<channel>[.<state>], the channel is the state itself for most states
+        const [, , device, channel, stateName] = id.split('.');
+        const fireTv = this.fireTVs[device];
+        if (fireTv?.onStateChange(channel, stateName, state.val)) {
+            // reset the button
+            this.setStateAsync(id, false, true).catch((e: Error) => this.log.warn(`Cannot reset ${id}: ${e.message}`));
+        }
+    }
+
+    private onMessage(obj: ioBroker.Message): void {
+        if (!obj) {
+            return;
+        }
+        switch (obj.command) {
+            case 'discovery':
+                // Kept for compatibility: answers the found devices that are not configured yet as JSON string
+                this.discover(3, this.config.devices, found => {
+                    if (obj.callback) {
+                        const result = found.map(entry => ({ ...entry, enabled: true }));
+                        this.sendTo(obj.from, obj.command, JSON.stringify(result), obj.callback);
+                    }
+                });
+                return;
+
+            case 'discoverDevices': {
+                // Button "Find devices" in the configuration: answers the device table with the new devices added
+                const message = obj.message as { devices?: FireTvDeviceConfig[] } | null;
+                const devices = Array.isArray(message?.devices) ? message.devices : this.config.devices;
+                this.discover(3, devices, found => {
+                    if (!obj.callback) {
+                        return;
+                    }
+                    if (!found.length) {
+                        this.sendTo(obj.from, obj.command, { result: 'Cannot find any new device' }, obj.callback);
+                        return;
+                    }
+                    const newDevices: FireTvDeviceConfig[] = found.map(entry => ({
+                        enabled: true,
+                        name: entry.name,
+                        ip: entry.ip,
+                    }));
+                    this.sendTo(
+                        obj.from,
+                        obj.command,
+                        { native: { devices: [...devices, ...newDevices] } },
+                        obj.callback,
+                    );
+                });
+                return;
+            }
+
+            default:
+                this.log.warn(`Unknown command: ${obj.command}`);
+                break;
+        }
+        if (obj.callback) {
+            this.sendTo(obj.from, obj.command, obj.message, obj.callback);
+        }
+    }
+
+    private onUnload(callback: () => void): void {
+        this.unloading = true;
+        try {
+            for (const mdns of this.discoveries) {
+                mdns.close();
+            }
+            this.discoveries.clear();
+            this.closeAllFireTVs();
+            this.tracker?.end();
+            this.tracker = null;
+        } catch {
+            // ignore
+        }
+        callback();
+    }
+
+    private getClient(): Client {
+        this.client ||= createClient({ bin: this.config.adbPath, host: '127.0.0.1' });
+        return this.client;
+    }
+
+    /**
+     * Resolves `adbPath` to the adb executable and removes devices with the same IP. A changed configuration is
+     * written back, which restarts the instance.
+     */
+    private normalizeConfig(): void {
+        const oldAdbPath = this.config.adbPath;
+        if (!existFile(this.config.adbPath)) {
+            if (IS_WIN && this.config.adbPath && existFile(`${this.config.adbPath}.exe`)) {
+                this.config.adbPath += '.exe';
+            } else {
+                // `adbPath` may be the directory of adb
+                const path = `${this.config.adbPath}/adb`.replace(/\\/g, '/').replace(/\/\//g, '/');
+                if (!IS_WIN && existFile(path)) {
+                    this.config.adbPath = path;
+                } else if (IS_WIN && existFile(`${path}.exe`)) {
+                    this.config.adbPath = `${path}.exe`;
+                } else if (IS_WIN && existFile(DEFAULT_MINIMAL_ADB_AND_FASTBOOT)) {
+                    this.config.adbPath = DEFAULT_MINIMAL_ADB_AND_FASTBOOT;
+                } else {
+                    const found = findAdbInPath();
+                    if (found) {
+                        this.config.adbPath = found;
+                    } else {
+                        this.log.error(`adb executable not found. ${found}`);
+                        // let the system find it
+                        this.config.adbPath = 'adb';
+                    }
+                }
+            }
+            this.config.adbPath = normalize(this.config.adbPath);
+        }
+        if (oldAdbPath !== this.config.adbPath || removeDuplicateIps(this.config.devices)) {
+            void this.changeAdapterConfig(config => {
+                config.devices = this.config.devices;
+                config.adbPath = this.config.adbPath;
+            });
+        }
+    }
+
+    /** Switches devices connected via USB to TCP/IP and connects them over the network */
+    private async prepareUsbDevices(): Promise<void> {
+        const client = this.getClient();
+        let devices: Device[];
+        try {
+            devices = await client.listDevices();
+        } catch {
+            return;
+        }
+        for (const device of devices) {
+            if (!RE_TCP_SERIAL.test(device.id)) {
+                void this.prepareUsbDevice(client, device.id);
+            }
+        }
+    }
+
+    private async prepareUsbDevice(client: Client, serial: string): Promise<void> {
+        try {
+            const port = await client.tcpip(serial);
+            if (!port) {
+                return;
+            }
+            // continues even if waiting failed
+            await client.waitForDevice(serial).catch(() => {});
+            const ip = await this.getIP(client, serial);
+            if (ip) {
+                await client.connect(ip, port);
+            }
+        } catch {
+            // errors were never reported
+        }
+    }
+
+    /** IP address of a device: from the DHCP properties or from `ifconfig wlan0`, '' if not found */
+    private async getIP(client: Client, serial: string): Promise<string> {
+        try {
+            const properties = await client.getProperties(serial);
+            const ip = properties['dhcp.eth0.ipaddress'] || properties['dhcp.wlan0.ipaddress'];
+            if (ip) {
+                return ip;
+            }
+        } catch {
+            // try ifconfig
+        }
+
+        let lines: string[];
+        try {
+            lines = await this.shellLines(client, serial, 'ifconfig wlan0');
+        } catch {
+            return '';
+        }
+        for (const line of lines) {
+            // "inet addr:192.168.1.5  Bcast:192.168.1.255  Mask:255.255.255.0"
+            const parts = line.trim().split('  ')[0].split(':');
+            if (parts[0] === 'inet addr' && parts[1]) {
+                return parts[1];
+            }
+        }
+        return '';
+    }
+
+    /** Executes a shell command and returns the lines of the output; the last lines are logged as debug */
+    private async shellLines(client: Client, serial: string, command: string): Promise<string[]> {
+        const stream = await client.shell(serial, command);
+        const output = await adbUtil.readAll(stream);
+        const lines = output.toString().split(EOL);
+        lines.length--;
+        for (let i = lines.length - 1; i > Math.max(-1, lines.length - 10); i--) {
+            this.log.debug(lines[i]);
+        }
+        return lines;
+    }
+
+    /** Deletes device objects (with everything below them) whose IP is not configured anymore */
+    private async deleteOrphanedDevices(): Promise<void> {
+        const valid = this.config.devices.map(device => normalizedName(device.ip));
+        try {
+            const res = await this.getObjectViewAsync('system', 'device', {
+                startkey: `${this.namespace}.`,
+                endkey: `${this.namespace}.香`,
+            });
+            for (const row of res.rows) {
+                const deviceId = row.id.split('.')[2];
+                if (!valid.includes(deviceId)) {
+                    await this.delObjectAsync(deviceId, { recursive: true });
+                }
+            }
+        } catch (e) {
+            this.log.warn(`Cannot delete orphaned devices: ${(e as Error).message}`);
+        }
+    }
+
+    /**
+     * Starts the configured devices and looks for new Fire TVs in the network. New ones are added to the
+     * configuration, which restarts the instance.
+     */
+    private checkIP(): void {
+        if (this.config.devices.length) {
+            void this.startFireTVs().then(() => this.trackDevices());
+        }
+        // Kept from the JS version: with an empty device list nothing is started here. Devices found below are written
+        // into the configuration, which restarts the instance with them.
+        this.discover(4, null, found => {
+            const newDevices = found.filter(entry => !this.config.devices.find(device => device.ip === entry.ip));
+            if (!newDevices.length) {
+                return;
+            }
+            void this.changeAdapterConfig(config => {
+                if (!Array.isArray(config.devices)) {
+                    config.devices = [];
+                }
+                for (const entry of newDevices) {
+                    if (!config.devices.find(device => device.ip === entry.ip)) {
+                        config.devices.push({ enabled: true, name: entry.name, ip: entry.ip });
+                    }
+                }
+                if (config.devices.length !== this.config.devices.length) {
+                    this.config.devices = config.devices;
+                    this.closeAllFireTVs();
+                    void this.startFireTVs();
+                }
+            });
+        });
+    }
+
+    /**
+     * Searches Fire TVs via mDNS.
+     *
+     * @param timeout seconds
+     * @param exclude devices with these IPs are not reported
+     * @param callback receives the found devices when the timeout elapsed
+     */
+    private discover(
+        timeout: number,
+        exclude: FireTvDeviceConfig[] | null,
+        callback: (found: Mdns.Entry[]) => void,
+    ): void {
+        const mdns = Mdns({ timeout, name: MDNS_SERVICE, find: MDNS_FIND });
+        if (exclude) {
+            mdns.setFilter('ip', exclude as unknown as Record<string, unknown>[]);
+        }
+        this.discoveries.add(mdns);
+        mdns.run(found => {
+            this.discoveries.delete(mdns);
+            callback(found);
+        });
+    }
+
+    /** Creates the objects of all enabled devices and connects to them, one after the other */
+    private async startFireTVs(): Promise<void> {
+        for (const device of this.config.devices) {
+            if (!device.enabled || this.unloading) {
+                continue;
+            }
+            const fireTv = new FireTv(this, device);
+            this.fireTVs[fireTv.deviceId] = fireTv;
+            try {
+                await fireTv.createStates();
+            } catch (e) {
+                this.log.error(`Cannot create the objects of ${device.ip}: ${(e as Error).message}`);
+            }
+            fireTv.startClient();
+        }
+    }
+
+    private closeAllFireTVs(): void {
+        for (const deviceId of Object.keys(this.fireTVs)) {
+            this.fireTVs[deviceId].close();
+            delete this.fireTVs[deviceId];
+        }
+    }
+
+    /** Follows devices appearing at and disappearing from the adb server */
+    private async trackDevices(): Promise<void> {
+        let tracker: Tracker;
+        try {
+            tracker = await this.getClient().trackDevices();
+        } catch (e) {
+            this.log.debug(`Something went wrong:${(e as Error).message}`);
+            return;
+        }
+        if (this.unloading) {
+            tracker.end();
+            return;
+        }
+        this.tracker = tracker;
+
+        tracker.on('add', device => {
+            this.onDeviceChanged(device, true);
+            this.log.debug(`Device ${device.id} + type=${device.type} was plugged in`);
+        });
+        tracker.on('remove', device => {
+            this.onDeviceChanged(device, false);
+            this.log.debug(`Device ${device.id} was unplugged`);
+        });
+        tracker.on('end', () => this.log.debug('Tracking stopped'));
+        tracker.on('error', err => this.log.debug(`Tracking failed: ${err.message}`));
+    }
+
+    private onDeviceChanged(device: Device, online: boolean): void {
+        if (!device?.id) {
+            return;
+        }
+        const fireTv = this.fireTVs[normalizedName(device.id.split(':')[0])];
+        if (fireTv) {
+            void fireTv.setOnline(online);
+            void fireTv.updatePowerState();
+            void fireTv.updateAudioPlaying();
+            void fireTv.updateState();
+        }
+    }
+
+    /** Changes `native` of the instance object. That restarts the instance. */
+    private async changeAdapterConfig(change: (config: ioBroker.AdapterConfig) => void): Promise<void> {
+        const id = `system.adapter.${this.namespace}`;
+        try {
+            const obj = await this.getForeignObjectAsync(id);
+            if (!obj) {
+                return;
+            }
+            obj.native ||= {};
+            change(obj.native as ioBroker.AdapterConfig);
+            await this.setForeignObjectAsync(id, obj);
+            this.log.info('Adapter configuration changed');
+        } catch (e) {
+            this.log.error(`Cannot change the adapter configuration: ${(e as Error).message}`);
+        }
+    }
+}
+
+if (require.main !== module) {
+    // Export the constructor in compact mode
+    module.exports = (options: Partial<utils.AdapterOptions> | undefined) => new FireTvAdapter(options);
+} else {
+    // otherwise start the instance directly
+    (() => new FireTvAdapter())();
+}

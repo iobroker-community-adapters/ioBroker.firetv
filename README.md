@@ -38,6 +38,13 @@ Alternatively, you can use *adbLink*
 ### **WORK IN PROGRESS**
 - (copilot) Adapter requires node.js >= 22.19.0 now
 - (copilot) Adapter requires node.js >= 22 now
+- (bluefox) The adapter was refactored to TypeScript
+- (bluefox) The configuration dialog was migrated to JSON config. The button "Find devices" adds the Fire TVs found in the network to the device list
+- (bluefox) The adapter supports the compact mode now. It cannot be installed directly from GitHub anymore, only from npm
+- (bluefox) Fixed: pressing a key (`keys.*`) or `swapPower` created the object `<device>.<device>` instead of resetting the pressed state
+- (bluefox) Fixed: on stop, the devices were not disconnected and the device tracking was not ended
+- (bluefox) Fixed: boolean states were created with an invalid `common.min`/`common.max`
+- (bluefox) Fixed: `callback` in a key sequence sent an invalid shell command to the device
 
 ### 2.2.0 (2026-03-07)
 - (iobroker-bot) Adapter requires node.js >= 20 now.

@@ -1,0 +1,96 @@
+{
+    "i18n": true,
+    "type": "panel",
+    "items": {
+        "_logo": {
+            "type": "staticImage",
+            "src": "firetv.png",
+            "style": {
+                "width": "64px"
+            },
+            "sm": 12,
+            "md": 2,
+            "lg": 1
+        },
+        "_title": {
+            "type": "header",
+            "text": "Fire TV adapter settings",
+            "size": 3,
+            "sm": 12,
+            "md": 10,
+            "lg": 11
+        },
+        "adbPath": {
+            "type": "text",
+            "label": "Path to the adb executable",
+            "help": "Only necessary if adb is not in the PATH",
+            "newLine": true,
+            "sm": 12,
+            "md": 8,
+            "lg": 6
+        },
+        "_download": {
+            "type": "staticLink",
+            "label": "Download ADB",
+            "href": "https://www.google.com/search?q=adb+minimal+download",
+            "target": "_blank",
+            "button": true,
+            "variant": "outlined",
+            "icon": "web",
+            "sm": 12,
+            "md": 4,
+            "lg": 2
+        },
+        "_devicesHeader": {
+            "type": "header",
+            "text": "Devices",
+            "size": 4,
+            "newLine": true,
+            "sm": 12
+        },
+        "_discover": {
+            "type": "sendTo",
+            "command": "discoverDevices",
+            "label": "Find devices",
+            "help": "Searches the local network for Fire TV devices and adds the new ones to the list. The instance must be running.",
+            "jsonData": "{\"devices\": ${JSON.stringify(data.devices || [])}}",
+            "useNative": true,
+            "showProcess": true,
+            "icon": "search",
+            "variant": "outlined",
+            "newLine": true,
+            "sm": 12,
+            "md": 6,
+            "lg": 4
+        },
+        "devices": {
+            "type": "table",
+            "newLine": true,
+            "uniqueColumns": ["ip"],
+            "sm": 12,
+            "items": [
+                {
+                    "type": "checkbox",
+                    "attr": "enabled",
+                    "title": "Active",
+                    "width": "10%",
+                    "default": true
+                },
+                {
+                    "type": "text",
+                    "attr": "name",
+                    "title": "Name",
+                    "width": "45%",
+                    "default": ""
+                },
+                {
+                    "type": "text",
+                    "attr": "ip",
+                    "title": "IP",
+                    "width": "45%",
+                    "default": ""
+                }
+            ]
+        }
+    }
+}

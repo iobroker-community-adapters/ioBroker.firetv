@@ -1,43 +1,34 @@
-// ioBroker eslint template configuration file for js and ts files
-// Please note that esm or react based modules need additional modules loaded.
 import config from '@iobroker/eslint-config';
 
 export default [
     ...config,
     {
-        // specify files to exclude from linting here
+        languageOptions: {
+            parserOptions: {
+                projectService: {
+                    // tasks.ts has its own tsconfig.tasks.json, which the project service does not find
+                    allowDefaultProject: ['*.mjs', 'tasks.ts'],
+                },
+                tsconfigRootDir: import.meta.dirname,
+            },
+        },
+    },
+    {
         ignores: [
-            '.dev-server/',
-            '.vscode/',
-            '*.test.js',
-            'test/**/*.js',
-            '*.config.mjs',
-            'build',
-            'dist',
-            'admin/build',
-            'admin/words.js',
-            'admin/admin.d.ts',
-            'admin/blockly.js',
-            '**/adapter-config.d.ts',
-            'lib/dontBeSoSoef.js',
+            'admin/**/*',
+            'node_modules/**/*',
+            'test/**/*',
+            'build/**/*',
+            'src-webcomponents/build/**/*',
+            'tmp/**/*',
+            '.**/*',
         ],
     },
     {
-        // Global variables injected at runtime by lib/dontBeSoSoef.js via extendAll()
-        languageOptions: {
-            globals: {
-                normalizedName: 'readonly',
-                devices: 'readonly',
-            },
-        },
-        // you may disable some 'jsdoc' warnings - but using jsdoc is highly recommended
-        // as this improves maintainability. jsdoc warnings will not block build process.
         rules: {
-            // 'jsdoc/require-jsdoc': 'off',
-            // 'jsdoc/require-param': 'off',
-            // 'jsdoc/require-param-description': 'off',
-            // 'jsdoc/require-returns-description': 'off',
-            // 'jsdoc/require-returns-check': 'off',
+            'jsdoc/require-jsdoc': 'off',
+            'jsdoc/require-param': 'off',
+            '@typescript-eslint/no-require-imports': 'off',
         },
     },
 ];

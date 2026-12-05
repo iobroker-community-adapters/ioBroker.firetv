@@ -31,13 +31,30 @@ Search on Google (Minimal ADB and Fastboot) for the latest download link.
 
 Alternatively, you can use *adbLink* 
 
+## Device manager
+
+The Fire TVs of an instance are listed in the device manager of admin (tab "Devices" of the instance) and in ioBroker.devices. A card shows whether the device is connected and switched on, and has a power switch, play/pause, rewind, fast forward, back and home. Its actions start an app, send text to an input field on the screen, reboot, rename, disable or remove the device. "Find devices" and "Add device" above the list add new Fire TVs. Adding, renaming, disabling and removing change the configuration, so the instance restarts.
+
+## Remote control widget
+
+The web component `<iob-firetv-remote>` ("Fire TV remote") is a complete remote control: power, the navigation pad with OK, back, home, menu, rewind, play/pause, fast forward and the volume keys. vis-2, ioBroker.devices, Aura and admin offer it in their widget lists. In its settings select the instance and the Fire TV; the instance has to run to list the devices. The remote adapts to the size of its box and stands upright or lies side by side.
+
 ## Changelog
 <!-- 
     ### **WORK IN PROGRESS** 
 -->
 ### **WORK IN PROGRESS**
 - (copilot) Adapter requires node.js >= 22.19.0 now
-- (copilot) Adapter requires node.js >= 22 now
+- (bluefox) Added the device manager: Fire TVs can be found, added, controlled and managed in the "Devices" tab of the instance
+- (bluefox) Added the widget "Fire TV remote" for vis-2, devices, Aura and admin
+- (bluefox) The adapter was refactored to TypeScript
+- (bluefox) The configuration dialog was migrated to JSON config. The button "Find devices" adds the Fire TVs found in the network to the device list
+- (bluefox) The adapter supports the compact mode now. It cannot be installed directly from GitHub anymore, only from npm
+- (bluefox) Fixed: pressing a key (`keys.*`) or `swapPower` created the object `<device>.<device>` instead of resetting the pressed state
+- (bluefox) Fixed: on stop, the devices were not disconnected and the device tracking was not ended
+- (bluefox) Fixed: boolean states were created with an invalid `common.min`/`common.max`
+- (bluefox) Fixed: `callback` in a key sequence sent an invalid shell command to the device
+- (bluefox) Fixed: no connection after a reboot of the host. The adb server is started only once, devices that cannot be reached or that disappear are connected again every 30 s, and the new state `info.connection` shows whether at least one Fire TV is connected (#233)
 
 ### 2.2.0 (2026-03-07)
 - (iobroker-bot) Adapter requires node.js >= 20 now.

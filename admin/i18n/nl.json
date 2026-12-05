@@ -1,0 +1,13 @@
+{
+    "Fire TV adapter settings": "Fire TV-adapterinstellingen",
+    "Path to the adb executable": "Pad naar het adb-programma",
+    "Only necessary if adb is not in the PATH": "Alleen nodig als adb niet in het PATH staat",
+    "Download ADB": "ADB downloaden",
+    "Devices": "Apparaten",
+    "Find devices": "Apparaten zoeken",
+    "Searches the local network for Fire TV devices and adds the new ones to the list. The instance must be running.": "Zoekt in het lokale netwerk naar Fire TV-apparaten en voegt de nieuwe aan de lijst toe. De instantie moet actief zijn.",
+    "Cannot find any new device": "Geen nieuw apparaat gevonden",
+    "Active": "Actief",
+    "Name": "Naam",
+    "IP": "IP"
+}

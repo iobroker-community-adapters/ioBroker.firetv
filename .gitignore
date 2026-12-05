@@ -20,9 +20,6 @@ coverage
 # node-waf configuration
 .lock-wscript
 
-# Compiled binary addons (http://nodejs.org/api/addons.html)
-build/Release
-
 # Dependency directories
 node_modules
 jspm_packages
@@ -89,3 +86,10 @@ $RECYCLE.BIN/
 
 #ignore .commitinfo created by ioBroker release script
 .commitinfo
+
+# TypeScript build output (common.nogit = true in io-package.json)
+build
+*.tsbuildinfo
+
+# The web component, built by tasks.ts (npm run build) from src-webcomponents
+admin/webcomponents/

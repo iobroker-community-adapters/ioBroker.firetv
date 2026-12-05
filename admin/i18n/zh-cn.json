@@ -1,0 +1,13 @@
+{
+    "Fire TV adapter settings": "Fire TV 适配器设置",
+    "Path to the adb executable": "adb 可执行文件路径",
+    "Only necessary if adb is not in the PATH": "仅当 adb 不在 PATH 中时才需要",
+    "Download ADB": "下载 ADB",
+    "Devices": "设备",
+    "Find devices": "查找设备",
+    "Searches the local network for Fire TV devices and adds the new ones to the list. The instance must be running.": "在本地网络中搜索 Fire TV 设备，并将新设备添加到列表中。实例必须正在运行。",
+    "Cannot find any new device": "未找到新设备",
+    "Active": "启用",
+    "Name": "名称",
+    "IP": "IP"
+}

@@ -6,14 +6,23 @@ export default [
         languageOptions: {
             parserOptions: {
                 projectService: {
-                    allowDefaultProject: ['*.mjs'],
+                    // tasks.ts has its own tsconfig.tasks.json, which the project service does not find
+                    allowDefaultProject: ['*.mjs', 'tasks.ts'],
                 },
                 tsconfigRootDir: import.meta.dirname,
             },
         },
     },
     {
-        ignores: ['admin/**/*', 'node_modules/**/*', 'test/**/*', 'build/**/*', 'tmp/**/*', '.**/*'],
+        ignores: [
+            'admin/**/*',
+            'node_modules/**/*',
+            'test/**/*',
+            'build/**/*',
+            'src-webcomponents/build/**/*',
+            'tmp/**/*',
+            '.**/*',
+        ],
     },
     {
         rules: {

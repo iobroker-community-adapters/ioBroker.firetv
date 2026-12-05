@@ -31,11 +31,21 @@ Search on Google (Minimal ADB and Fastboot) for the latest download link.
 
 Alternatively, you can use *adbLink* 
 
+## Device manager
+
+The Fire TVs of an instance are listed in the device manager of admin (tab "Devices" of the instance) and in ioBroker.devices. A card shows whether the device is connected and switched on, and has a power switch, play/pause, rewind, fast forward, back and home. Its actions start an app, send text to an input field on the screen, reboot, rename, disable or remove the device. "Find devices" and "Add device" above the list add new Fire TVs. Adding, renaming, disabling and removing change the configuration, so the instance restarts.
+
+## Remote control widget
+
+The web component `<iob-firetv-remote>` ("Fire TV remote") is a complete remote control: power, the navigation pad with OK, back, home, menu, rewind, play/pause, fast forward and the volume keys. vis-2, ioBroker.devices, Aura and admin offer it in their widget lists. In its settings select the instance and the Fire TV; the instance has to run to list the devices. The remote adapts to the size of its box and stands upright or lies side by side.
+
 ## Changelog
 <!-- 
     ### **WORK IN PROGRESS** 
 -->
 ### **WORK IN PROGRESS**
+- (bluefox) Added the device manager: Fire TVs can be found, added, controlled and managed in the "Devices" tab of the instance
+- (bluefox) Added the widget "Fire TV remote" for vis-2, devices, Aura and admin
 - (copilot) Adapter requires node.js >= 22.19.0 now
 - (copilot) Adapter requires node.js >= 22 now
 - (bluefox) The adapter was refactored to TypeScript

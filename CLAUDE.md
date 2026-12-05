@@ -11,11 +11,13 @@ TypeScript (CommonJS output). Sources live in `src/`, the published/runnable cod
 ## Commands
 
 ```bash
-npm run build                             # tsc -p tsconfig.build.json  -> build/
-npm run watch                             # same in watch mode
-npm run check                             # type check only (tsconfig.json, noEmit)
-npm run lint                              # eslint (@iobroker/eslint-config, flat config)
-npx eslint -c eslint.config.mjs --fix src # autofix + prettier formatting
+npm run build                             # build:backend + tsx tasks.ts (web component, io-package sync)
+npm run build:backend                     # tsc -p tsconfig.build.json  -> build/
+npm run build:wc                          # the web component alone -> admin/webcomponents/
+npm run watch                             # backend in watch mode
+npm run check                             # type check: backend, tasks.ts, web component (noEmit)
+npm run lint                              # eslint (@iobroker/eslint-config, flat config) incl. src-webcomponents
+npx eslint -c eslint.config.mjs --fix .   # autofix + prettier formatting
 
 npm run test:package                      # validates package.json / io-package.json / admin JSON (fast)
 npm run test:integration                  # starts a real js-controller + adapter instance
@@ -24,7 +26,9 @@ npm run translate                         # translate-adapter, base admin/i18n/e
 npm run release-patch                     # @alcalzone/release-script, moves README changelog into io-package news
 ```
 
-There is deliberately **no `prepare` script** — `npm ci`/`npm install` does not build. Run `npm run build` yourself after a fresh checkout and before starting the adapter or the tests. Because `build/` is neither committed nor built on install, `common.nogit` is `true` in `io-package.json`: the adapter can only be installed from npm, not from GitHub. The integration test requires that **no** js-controller is running on the machine, otherwise it aborts with "JS-Controller is already running!". It configures a non-existing device (`192.0.2.1`) and checks the created objects and the reset of a pressed key; no adb or Fire TV is needed.
+`tasks.ts` (run by `tsx`, single steps `npm run 0-clean` … `3-sync`) builds `src-webcomponents/` with Vite, copies module and manifest to `admin/webcomponents/` (gitignored) and runs `iob-web-components sync-io-package`, which rewrites `common.webComponents` in `io-package.json` from the manifest. Commit `io-package.json` when that list changes.
+
+There is deliberately **no `prepare` script** — `npm ci`/`npm install` does not build. Run `npm run build` yourself after a fresh checkout and before starting the adapter or the tests. Because `build/` is neither committed nor built on install, `common.nogit` is `true` in `io-package.json`: the adapter can only be installed from npm, not from GitHub. The integration test requires that **no** js-controller is running on the machine, otherwise it aborts with "JS-Controller is already running!". It configures a non-existing device (`192.0.2.1`) and checks the created objects, `info.connection`, `getDevices`, the answers of the device manager (`dm:instanceInfo`, `dm:loadDevices`, `dm:deviceDetails`) and the reset of a pressed key; no adb or Fire TV is needed.
 
 ## Architecture
 
@@ -34,11 +38,15 @@ There is deliberately **no `prepare` script** — `npm ci`/`npm install` does no
 | --- | --- |
 | `src/main.ts` | `FireTvAdapter extends utils.Adapter`: config normalization, discovery, USB devices, device tracker, routing of `stateChange` |
 | `src/lib/fireTv.ts` | `FireTv` — one device: its objects, its own adb client, the commands |
+| `src/lib/deviceManagement.ts` | `FireTvDeviceManagement` (`@iobroker/dm-utils`): device cards, controls, actions, details |
+| `src/lib/dmTexts.ts` | the texts of the device manager in 11 languages |
 | `src/lib/stateDefinitions.ts` | the states created per device (`STATE_DEFINITIONS`), `KEY_CODES`, object builders |
 | `src/lib/utils.ts` | `normalizedName`, adb path lookup, key sequence helpers, `KNOWN_APP_PATHS` |
 | `src/lib/types.ts` | `FireTvDeviceConfig` (a row of `native.devices`), `FireTvStateDefinition` |
 | `src/lib/adapter-config.d.ts` | augments `ioBroker.AdapterConfig` |
 | `src/types/*.d.ts` | hand-written typings for `adbkit` and `mdns-discovery` (both ship none) |
+| `src-webcomponents/` | the web component `<iob-firetv-remote>` (plain DOM, Vite), see below |
+| `tasks.ts` | build of the web component (`@iobroker/build-tools`) |
 | `admin/jsonConfig.json` | the configuration dialog |
 
 `src/lib/adapter-config.d.ts` is hand-maintained and must be kept in sync with `native` in `io-package.json` (`adbPath`, `devices`) **and** with `admin/jsonConfig.json` — nothing generates it.
@@ -83,7 +91,29 @@ Key sequences (`sendKeyCodeArray`, `sendevent`, `sendKeyCode` with a string): it
 
 - `discoverDevices` — the button "Find devices". Gets the current (unsaved) table as `{ devices }` via `jsonData`, answers `{ native: { devices } }` with the new devices appended (`useNative`), or `{ result: 'Cannot find any new device' }`.
 - `discovery` — the command of the old HTML dialog, kept for compatibility: answers a JSON **string** with the found, not yet configured devices.
+- `getDevices` — the options of the setting "Fire TV" of the web component (`selectSendTo`): `[{ value: <device id>, label: 'Name (IP)' }]` for every configured device.
+- `dm:*` — the device manager; ignored by `onMessage()` and answered by `FireTvDeviceManagement` (dm-utils registers its own message handler).
 - everything else: logged as unknown and answered with the message itself.
+
+### Device manager (`src/lib/deviceManagement.ts`)
+
+`common.supportedMessages.deviceManager` plus the instance state `info.deviceManager` (communication with the GUI, `super(adapter, true)`). Created at the start of `onReady`. It gets the adapter through the small interface `FireTvService` (`deviceManagerService()` in `main.ts`).
+
+- Devices are the rows of `native.devices`, enabled or not; the id is the normalized IP (the id of the device object). Status `connection` follows `<device>.online`, the indicator "power" `<device>.on`.
+- Controls (enabled devices only) write the states of the device with ack=false, exactly like a script: switch `on`, icon `playPause` (`sendKeyCode` 85; shows `audioPlaying`, which is not polled, so `updateAudio` is written 2 s later), buttons rewind/forward (`sendKeyCode` 89/90), back/home (`keys.*`). Icons that dm-gui-components does not know by name are SVG `data:` URLs with `currentColor` (drawn inline).
+- Actions: start app (autocomplete of `KNOWN_APP_PATHS`, free text allowed), send text (`inputBefore`), reboot, the reserved `enable`/`disable`, rename (also `extendObject` of the device object, which `createStates()` never updates), delete.
+- Instance actions "Find devices" (mDNS, 4 s) and "Add device".
+- Everything that changes `native.devices` goes through `changeDevices()`: the changes are collected and written **1 s later** (`CONFIG_CHANGE_DELAY`), so the answer reaches the GUI before the write restarts the instance. Removed devices lose their objects on the next start (`deleteOrphanedDevices()`).
+- Details: name, IP, and what `FireTv.logVersions()` read after the connect (`FireTv.info`: model, manufacturer, Android version, API level, adb version) plus the serial.
+
+### Web component (`src-webcomponents/`)
+
+`<iob-firetv-remote>` (`@iobroker/web-components`), listed in `common.webComponents`; module `admin/webcomponents/firetv-remote.js` with its manifest `firetv-remote.json`, served as `/adapter/firetv/webcomponents/` to vis-2, devices, Aura and admin.
+
+- Plain DOM in a shadow root, no framework, so no React from the host and no npm project of its own: Vite, `@iobroker/web-components` and the types are dev dependencies of the adapter. `src-webcomponents/package.json` only says `"type": "module"` (Vite loads its config as ESM). Type checked by `src-webcomponents/tsconfig.json` (DOM lib), linted by the root eslint config.
+- The manifest is built in `src/manifest.ts` and written + checked (`checkManifest`) by a plugin in `vite.config.ts`. Settings: `instance` (adapter firetv), `device` (`selectSendTo`, command `getDevices`), `showStatus`. Words of manifest and remote: `src/i18n.ts`, 11 languages.
+- Keys write with ack=false: pad and back/home/menu → `keys.*` (OK → `keys.enter`), power → `swapPower`, media and volume → `sendKeyCode` (85/89/90, 24/25/164). The adapter resets `keys.*`/`swapPower` itself. Status line: name of the device object, `online`, `on`, `audioPlaying`; offline dims the keys.
+- Layout by container queries only (`--u` = one key; upright, side by side from aspect ratio 1.1). Colors from the theme variables `--iob-*` of the base class, transparent background. In `editMode` nothing is written and `pointer-events: none` lets the host select the element.
 
 ### Misc conventions
 

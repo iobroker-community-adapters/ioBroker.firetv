@@ -24,6 +24,10 @@ function setState(harness, id, state) {
     return new Promise((resolve, reject) => harness.states.setState(id, state, err => (err ? reject(err) : resolve())));
 }
 
+function sendTo(harness, command, message) {
+    return new Promise(resolve => harness.sendTo('firetv.0', command, message, resolve));
+}
+
 async function waitFor(check, timeout = 10000) {
     const start = Date.now();
     for (;;) {
@@ -42,8 +46,10 @@ async function waitFor(check, timeout = 10000) {
 tests.integration(path.join(__dirname, '..'), {
     defineAdditionalTests({ suite }) {
         suite('Test sendTo()', getHarness => {
-            it('Should answer unknown commands with the message', () =>
-                new Promise(resolve => {
+            it('Should answer unknown commands with the message', function () {
+                // the start of the adapter alone may take longer than the default 2 s of mocha
+                this.timeout(15000);
+                return new Promise(resolve => {
                     // Create a fresh harness instance each test!
                     const harness = getHarness();
                     // Start the adapter and wait until it has started
@@ -53,7 +59,8 @@ tests.integration(path.join(__dirname, '..'), {
                             resolve();
                         });
                     });
-                }));
+                });
+            });
         });
 
         suite('Test objects of a configured device', getHarness => {
@@ -109,6 +116,38 @@ tests.integration(path.join(__dirname, '..'), {
                 const connection = await getState(harness, 'firetv.0.info.connection');
                 assert.strictEqual(connection.val, false);
                 assert.strictEqual(connection.ack, true);
+            });
+
+            it('Should list the devices for the web component', async function () {
+                this.timeout(10000);
+                const options = await sendTo(harness, 'getDevices', null);
+                assert.deepStrictEqual(options, [{ value: '192_0_2_1', label: 'Test TV (192.0.2.1)' }]);
+            });
+
+            it('Should answer the device manager', async function () {
+                this.timeout(10000);
+                const info = await sendTo(harness, 'dm:instanceInfo', null);
+                assert.strictEqual(info.apiVersion, 'v3');
+                assert.deepStrictEqual(
+                    info.actions.map(action => action.id),
+                    ['discover', 'add'],
+                );
+
+                const devices = await sendTo(harness, 'dm:loadDevices', null);
+                assert.strictEqual(devices.total, 1);
+                const [device] = devices.add;
+                assert.strictEqual(device.id, '192_0_2_1');
+                assert.strictEqual(device.name, 'Test TV');
+                assert.strictEqual(device.enabled, true);
+                assert.deepStrictEqual(
+                    device.controls.map(control => control.id),
+                    ['on', 'playPause', 'rewind', 'forward', 'back', 'home'],
+                );
+                assert.ok(device.actions.some(action => action.id === 'disable'));
+
+                const details = await sendTo(harness, 'dm:deviceDetails', '192_0_2_1');
+                assert.strictEqual(details.id, '192_0_2_1');
+                assert.strictEqual(details.schema.items.ip.data, '192.0.2.1');
             });
 
             it('Should reset a pressed key', async function () {

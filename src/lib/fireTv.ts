@@ -18,13 +18,25 @@ const ADB_PORT = 5555;
 /** Delay before connecting again after a failed connect or after the device disappeared from the adb server */
 const RECONNECT_INTERVAL = 30_000;
 
+/** What the device reported after it was connected, for the details in the device manager */
+export interface FireTvInfo {
+    adbVersion?: number;
+    androidVersion?: string;
+    apiLevel?: string;
+    model?: string;
+    manufacturer?: string;
+}
+
 /** One Fire TV: its objects and its own adb client */
 export class FireTv {
     /** IP address (or host) from the configuration */
     public readonly ip: string;
     /** Id of the device object: the normalized IP, e.g. `192_168_1_5` */
     public readonly deviceId: string;
-    private readonly name: string;
+    /** Name from the configuration */
+    public readonly name: string;
+    /** Filled after the first successful connection */
+    public readonly info: FireTvInfo = {};
     private client: Client | undefined;
     /** Serial of the connected device as reported by `adb connect`, e.g. `192.168.1.5:5555` */
     private serial: string | undefined;
@@ -73,6 +85,11 @@ export class FireTv {
                 await this.adapter.setStateAsync(id, def.val, true);
             }
         }
+    }
+
+    /** Serial of the connected device, e.g. `192.168.1.5:5555` */
+    public get connectedSerial(): string | undefined {
+        return this.serial;
     }
 
     /** True if `adb connect` succeeded and the device is online */
@@ -277,6 +294,13 @@ export class FireTv {
         }
         const androidVersion = await this.shell1('getprop ro.build.version.release');
         const apiLevel = await this.shell1('getprop ro.build.version.sdk');
+        Object.assign(this.info, {
+            adbVersion: version,
+            androidVersion,
+            apiLevel,
+            model: await this.shell1('getprop ro.product.model'),
+            manufacturer: await this.shell1('getprop ro.product.manufacturer'),
+        });
         this.adapter.log.info(
             `${this.ip}: ADB version: ${version}, Android Version: ${androidVersion}, API Level: ${apiLevel}`,
         );

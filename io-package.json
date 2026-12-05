@@ -149,6 +149,33 @@
     "connectionType": "local",
     "dataSource": "poll",
     "messagebox": true,
+    "supportedMessages": {
+      "deviceManager": true
+    },
+    "webComponents": [
+      {
+        "manifest": "webcomponents/firetv-remote.json",
+        "tag": "iob-firetv-remote",
+        "name": {
+          "en": "Fire TV remote",
+          "de": "Fire-TV-Fernbedienung",
+          "ru": "Пульт Fire TV",
+          "pt": "Comando Fire TV",
+          "nl": "Fire TV-afstandsbediening",
+          "fr": "Télécommande Fire TV",
+          "it": "Telecomando Fire TV",
+          "es": "Mando de Fire TV",
+          "pl": "Pilot Fire TV",
+          "uk": "Пульт Fire TV",
+          "zh-cn": "Fire TV 遥控器"
+        },
+        "icon": "../firetv.png",
+        "size": {
+          "width": 260,
+          "height": 460
+        }
+      }
+    ],
     "adminUI": {
       "config": "json"
     },
@@ -175,6 +202,19 @@
       "type": "channel",
       "common": {
         "name": "Information"
+      },
+      "native": {}
+    },
+    {
+      "_id": "info.deviceManager",
+      "type": "state",
+      "common": {
+        "name": "Device manager communication",
+        "type": "string",
+        "role": "json",
+        "read": true,
+        "write": false,
+        "expert": true
       },
       "native": {}
     },

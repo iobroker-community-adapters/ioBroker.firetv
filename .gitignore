@@ -90,3 +90,6 @@ $RECYCLE.BIN/
 # TypeScript build output (common.nogit = true in io-package.json)
 build
 *.tsbuildinfo
+
+# The web component, built by tasks.ts (npm run build) from src-webcomponents
+admin/webcomponents/

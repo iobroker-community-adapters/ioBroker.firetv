@@ -4,6 +4,7 @@ import * as utils from '@iobroker/adapter-core';
 import { createClient, util as adbUtil } from 'adbkit';
 import type { Client, Device, Tracker } from 'adbkit';
 import Mdns from 'mdns-discovery';
+import { FireTvDeviceManagement, type FireTvService } from './lib/deviceManagement';
 import { FireTv } from './lib/fireTv';
 import type { FireTvDeviceConfig } from './lib/types';
 import {
@@ -22,6 +23,9 @@ const MDNS_FIND = 'amzn.dmgr:';
 /** Serial of a device connected over TCP: `192.168.1.5:5555`. Everything else is connected via USB. */
 const RE_TCP_SERIAL = /^\d*\.\d*\.\d*\.\d*:\d*$/;
 
+/** Delay before a change of the devices from the device manager is written: its answer has to reach the GUI first */
+const CONFIG_CHANGE_DELAY = 1000;
+
 /** Delay before the device tracker is started again after it stopped or could not be started */
 const TRACKER_RESTART_INTERVAL = 30_000;
 /** Retries (2 s apart) if the adb server cannot be started on the first attempt */
@@ -34,6 +38,10 @@ class FireTvAdapter extends utils.Adapter {
     private client: Client | null = null;
     private tracker: Tracker | null = null;
     private trackerTimer: ioBroker.Timeout | undefined;
+    private deviceManagement: FireTvDeviceManagement | undefined;
+    /** Changes of the devices from the device manager, written together by `configTimer` */
+    private readonly deviceChanges: ((devices: FireTvDeviceConfig[]) => void)[] = [];
+    private configTimer: ioBroker.Timeout | undefined;
     private readonly discoveries = new Set<Mdns.Instance>();
     private unloading = false;
 
@@ -52,6 +60,7 @@ class FireTvAdapter extends utils.Adapter {
         }
 
         this.normalizeConfig();
+        this.deviceManagement = new FireTvDeviceManagement(this, this.deviceManagerService());
         await this.setStateAsync('info.connection', false, true);
         await this.subscribeStatesAsync('*');
 
@@ -81,10 +90,22 @@ class FireTvAdapter extends utils.Adapter {
     }
 
     private onMessage(obj: ioBroker.Message): void {
-        if (!obj) {
+        if (!obj || obj.command?.startsWith('dm:')) {
+            // `dm:*` are the messages of the device manager, answered by FireTvDeviceManagement
             return;
         }
         switch (obj.command) {
+            case 'getDevices':
+                // The options of the setting "Fire TV" of the web component <iob-firetv-remote>
+                if (obj.callback) {
+                    const options = this.config.devices.map(device => ({
+                        value: normalizedName(device.ip),
+                        label: device.name && device.name !== device.ip ? `${device.name} (${device.ip})` : device.ip,
+                    }));
+                    this.sendTo(obj.from, obj.command, options, obj.callback);
+                }
+                return;
+
             case 'discovery':
                 // Kept for compatibility: answers the found devices that are not configured yet as JSON string
                 this.discover(3, this.config.devices, found => {
@@ -150,6 +171,33 @@ class FireTvAdapter extends utils.Adapter {
             // ignore
         }
         callback();
+    }
+
+    private deviceManagerService(): FireTvService {
+        return {
+            devices: () => this.config.devices,
+            getFireTv: deviceId => this.fireTVs[deviceId],
+            discover: () =>
+                new Promise(resolve =>
+                    this.discover(4, this.config.devices, found =>
+                        resolve(found.map(entry => ({ enabled: true, name: entry.name || entry.ip, ip: entry.ip }))),
+                    ),
+                ),
+            changeDevices: change => {
+                this.deviceChanges.push(change);
+                this.configTimer ||= this.setTimeout(() => {
+                    const changes = this.deviceChanges.splice(0);
+                    void this.changeAdapterConfig(config => {
+                        if (!Array.isArray(config.devices)) {
+                            config.devices = [];
+                        }
+                        for (const apply of changes) {
+                            apply(config.devices);
+                        }
+                    });
+                }, CONFIG_CHANGE_DELAY);
+            },
+        };
     }
 
     private getClient(): Client {

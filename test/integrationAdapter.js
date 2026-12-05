@@ -66,8 +66,9 @@ tests.integration(path.join(__dirname, '..'), {
             });
 
             it('Should create the device, the channel and the states', async function () {
-                this.timeout(15000);
-                const last = await waitFor(() => getObject(harness, `${DEVICE_ID}.keys.escape`));
+                // the adb server is tried 4 times (2 s apart) before the devices are started
+                this.timeout(30000);
+                const last = await waitFor(() => getObject(harness, `${DEVICE_ID}.keys.escape`), 25000);
                 assert.strictEqual(last.type, 'state');
 
                 const device = await getObject(harness, DEVICE_ID);
@@ -94,6 +95,20 @@ tests.integration(path.join(__dirname, '..'), {
                 const state = await getState(harness, `${DEVICE_ID}.startApp`);
                 assert.strictEqual(state.val, '');
                 assert.strictEqual(state.ack, true);
+            });
+
+            it('Should not be connected to the non-existing device', async function () {
+                this.timeout(15000);
+                const obj = await getObject(harness, 'firetv.0.info.connection');
+                assert.strictEqual(obj.common.role, 'indicator.connected');
+                const online = await waitFor(async () => {
+                    const st = await getState(harness, `${DEVICE_ID}.online`);
+                    return st && st.ack ? st : null;
+                });
+                assert.strictEqual(online.val, false);
+                const connection = await getState(harness, 'firetv.0.info.connection');
+                assert.strictEqual(connection.val, false);
+                assert.strictEqual(connection.ack, true);
             });
 
             it('Should reset a pressed key', async function () {

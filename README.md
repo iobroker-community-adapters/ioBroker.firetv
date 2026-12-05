@@ -45,6 +45,7 @@ Alternatively, you can use *adbLink*
 - (bluefox) Fixed: on stop, the devices were not disconnected and the device tracking was not ended
 - (bluefox) Fixed: boolean states were created with an invalid `common.min`/`common.max`
 - (bluefox) Fixed: `callback` in a key sequence sent an invalid shell command to the device
+- (bluefox) Fixed: no connection after a reboot of the host. The adb server is started only once, devices that cannot be reached or that disappear are connected again every 30 s, and the new state `info.connection` shows whether at least one Fire TV is connected (#233)
 
 ### 2.2.0 (2026-03-07)
 - (iobroker-bot) Adapter requires node.js >= 20 now.

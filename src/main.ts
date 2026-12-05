@@ -22,12 +22,18 @@ const MDNS_FIND = 'amzn.dmgr:';
 /** Serial of a device connected over TCP: `192.168.1.5:5555`. Everything else is connected via USB. */
 const RE_TCP_SERIAL = /^\d*\.\d*\.\d*\.\d*:\d*$/;
 
+/** Delay before the device tracker is started again after it stopped or could not be started */
+const TRACKER_RESTART_INTERVAL = 30_000;
+/** Retries (2 s apart) if the adb server cannot be started on the first attempt */
+const ADB_SERVER_START_RETRIES = 3;
+
 class FireTvAdapter extends utils.Adapter {
     /** The started devices, by the id of their device object */
     private readonly fireTVs: Record<string, FireTv> = {};
     /** Client for everything that does not belong to one device: USB devices and the device tracker */
     private client: Client | null = null;
     private tracker: Tracker | null = null;
+    private trackerTimer: ioBroker.Timeout | undefined;
     private readonly discoveries = new Set<Mdns.Instance>();
     private unloading = false;
 
@@ -46,11 +52,19 @@ class FireTvAdapter extends utils.Adapter {
         }
 
         this.normalizeConfig();
+        await this.setStateAsync('info.connection', false, true);
+        await this.subscribeStatesAsync('*');
+
+        // Every adb connection starts the server itself if it is not running. After a reboot of the host, several
+        // connections at once start several servers, and the losers fail (#233). So start it once, before anything else.
+        await this.startAdbServer();
+        if (this.unloading) {
+            return;
+        }
+
         void this.prepareUsbDevices();
         void this.deleteOrphanedDevices();
         this.checkIP();
-
-        await this.subscribeStatesAsync('*');
     }
 
     private onStateChange(id: string, state: ioBroker.State | null | undefined): void {
@@ -120,6 +134,10 @@ class FireTvAdapter extends utils.Adapter {
     private onUnload(callback: () => void): void {
         this.unloading = true;
         try {
+            if (this.trackerTimer) {
+                this.clearTimeout(this.trackerTimer);
+                this.trackerTimer = undefined;
+            }
             for (const mdns of this.discoveries) {
                 mdns.close();
             }
@@ -127,6 +145,7 @@ class FireTvAdapter extends utils.Adapter {
             this.closeAllFireTVs();
             this.tracker?.end();
             this.tracker = null;
+            this.setStateAsync('info.connection', false, true).catch(() => {});
         } catch {
             // ignore
         }
@@ -136,6 +155,39 @@ class FireTvAdapter extends utils.Adapter {
     private getClient(): Client {
         this.client ||= createClient({ bin: this.config.adbPath, host: '127.0.0.1' });
         return this.client;
+    }
+
+    /** Starts the adb server if it is not running yet: the first command of a client does that */
+    private async startAdbServer(): Promise<void> {
+        const client = this.getClient();
+        for (let attempt = 0; ; attempt++) {
+            try {
+                const version = await client.version();
+                this.log.debug(`adb server version: ${version}`);
+                return;
+            } catch (e) {
+                if (this.unloading) {
+                    return;
+                }
+                if (attempt >= ADB_SERVER_START_RETRIES) {
+                    // go on anyway: the device connections try to start it again
+                    this.log.warn(`can not start adb server: ${(e as Error).message}`);
+                    return;
+                }
+                await this.delay(2000);
+            }
+        }
+    }
+
+    /** `info.connection` is true if at least one Fire TV is connected */
+    private updateConnection(): void {
+        if (this.unloading) {
+            return;
+        }
+        const connected = Object.values(this.fireTVs).some(fireTv => fireTv.isConnected);
+        this.setStateChangedAsync('info.connection', connected, true).catch((e: Error) =>
+            this.log.warn(`Cannot set info.connection: ${e.message}`),
+        );
     }
 
     /**
@@ -331,14 +383,14 @@ class FireTvAdapter extends utils.Adapter {
             if (!device.enabled || this.unloading) {
                 continue;
             }
-            const fireTv = new FireTv(this, device);
+            const fireTv = new FireTv(this, device, () => this.updateConnection());
             this.fireTVs[fireTv.deviceId] = fireTv;
             try {
                 await fireTv.createStates();
             } catch (e) {
                 this.log.error(`Cannot create the objects of ${device.ip}: ${(e as Error).message}`);
             }
-            fireTv.startClient();
+            await fireTv.startClient();
         }
     }
 
@@ -347,15 +399,20 @@ class FireTvAdapter extends utils.Adapter {
             this.fireTVs[deviceId].close();
             delete this.fireTVs[deviceId];
         }
+        this.updateConnection();
     }
 
-    /** Follows devices appearing at and disappearing from the adb server */
+    /** Follows devices appearing at and disappearing from the adb server. Restarted 30 s after it stopped. */
     private async trackDevices(): Promise<void> {
+        if (this.unloading) {
+            return;
+        }
         let tracker: Tracker;
         try {
             tracker = await this.getClient().trackDevices();
         } catch (e) {
             this.log.debug(`Something went wrong:${(e as Error).message}`);
+            this.restartTracker();
             return;
         }
         if (this.unloading) {
@@ -369,24 +426,43 @@ class FireTvAdapter extends utils.Adapter {
             this.log.debug(`Device ${device.id} + type=${device.type} was plugged in`);
         });
         tracker.on('remove', device => {
-            this.onDeviceChanged(device, false);
+            // the device may come back: connect to it again (adb does not do that by itself)
+            this.onDeviceChanged(device, false)?.scheduleReconnect();
             this.log.debug(`Device ${device.id} was unplugged`);
         });
-        tracker.on('end', () => this.log.debug('Tracking stopped'));
+        tracker.on('end', () => {
+            this.log.debug('Tracking stopped');
+            if (this.tracker === tracker) {
+                this.tracker = null;
+            }
+            this.restartTracker();
+        });
         tracker.on('error', err => this.log.debug(`Tracking failed: ${err.message}`));
     }
 
-    private onDeviceChanged(device: Device, online: boolean): void {
-        if (!device?.id) {
+    private restartTracker(): void {
+        if (this.unloading || this.trackerTimer) {
             return;
+        }
+        this.trackerTimer = this.setTimeout(() => {
+            this.trackerTimer = undefined;
+            void this.trackDevices();
+        }, TRACKER_RESTART_INTERVAL);
+    }
+
+    /** Updates the states of a device that appeared at or disappeared from the adb server */
+    private onDeviceChanged(device: Device, online: boolean): FireTv | undefined {
+        if (!device?.id) {
+            return undefined;
         }
         const fireTv = this.fireTVs[normalizedName(device.id.split(':')[0])];
         if (fireTv) {
-            void fireTv.setOnline(online);
+            void fireTv.setOnline(online).then(() => this.updateConnection());
             void fireTv.updatePowerState();
             void fireTv.updateAudioPlaying();
             void fireTv.updateState();
         }
+        return fireTv;
     }
 
     /** Changes `native` of the instance object. That restarts the instance. */

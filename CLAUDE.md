@@ -49,6 +49,8 @@ Per configured and enabled device: device `<normalized ip>` (`192.168.1.5` → `
 
 Device and channel objects carry `common.type: 'string'` and `common.role: 'device'`/`'channel'`. That looks wrong, but it is how the JS version created them; it is kept so new devices look like existing ones.
 
+The instance object `info.connection` (`instanceObjects` in io-package.json) is true while at least one Fire TV is connected (`FireTv.isConnected`: `adb connect` succeeded and `online` is true). Every `FireTv` reports changes through the callback `onConnectionChanged` → `updateConnection()`.
+
 On start, `deleteOrphanedDevices()` deletes every device object (recursively) whose id is not the normalized IP of a configured device (enabled or not).
 
 ### Commands (`FireTv.onStateChange`)
@@ -62,8 +64,16 @@ Key sequences (`sendKeyCodeArray`, `sendevent`, `sendKeyCode` with a string): it
 ### Startup (`onReady`)
 
 1. `normalizeConfig()` resolves `adbPath` (file, `<dir>/adb[.exe]`, the default "Minimal ADB and Fastboot" path on Windows, PATH directories containing "adb", finally plain `adb`) and removes devices with duplicate IPs. If anything changed, `native` is written back — **which restarts the instance**.
-2. `prepareUsbDevices()` switches USB-connected devices to TCP/IP and connects them over the network.
-3. `checkIP()` starts the configured devices one after the other (`createStates()`, then `startClient()` which connects in the background) and then the adb device tracker. Independently, an mDNS discovery (4 s) runs; Fire TVs that are not configured yet are added to `native.devices` (→ restart). With an empty device list nothing is started before that restart — kept from the JS version.
+2. `startAdbServer()` sends one command (`version`) so the adb server is started **once** (up to 3 retries, 2 s apart), and only then goes on. Every adbkit connection starts the server itself when it gets `ECONNREFUSED`; after a host reboot several connections at once started several servers, the losers failed with "ADB server didn't ACK" and the device stayed disconnected (#233).
+3. `prepareUsbDevices()` switches USB-connected devices to TCP/IP and connects them over the network.
+4. `checkIP()` starts the configured devices one after the other (`createStates()`, then `startClient()`, which waits for the first connect attempt) and then the adb device tracker. Independently, an mDNS discovery (4 s) runs; Fire TVs that are not configured yet are added to `native.devices` (→ restart). With an empty device list nothing is started before that restart — kept from the JS version.
+
+### Reconnect
+
+- A failed `adb connect` is repeated every 30 s (`FireTv.scheduleReconnect()`); the first failure is logged as error, the following ones only as debug.
+- A `remove` event of the tracker sets `online` to false and schedules a reconnect: adb does not reconnect a TCP device by itself.
+- The tracker is started again 30 s after it ended or could not be started (`restartTracker()`).
+- All these timers are adapter timers; `FireTv.close()` and `onUnload` clear them.
 
 ### Admin configuration
 

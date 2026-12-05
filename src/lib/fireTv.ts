@@ -15,6 +15,9 @@ import { getKeyValue, KNOWN_APP_PATHS, normalizedName, normalizeInputText, RE_IN
 /** Port of adbd on the Fire TV */
 const ADB_PORT = 5555;
 
+/** Delay before connecting again after a failed connect or after the device disappeared from the adb server */
+const RECONNECT_INTERVAL = 30_000;
+
 /** One Fire TV: its objects and its own adb client */
 export class FireTv {
     /** IP address (or host) from the configuration */
@@ -25,11 +28,24 @@ export class FireTv {
     private client: Client | undefined;
     /** Serial of the connected device as reported by `adb connect`, e.g. `192.168.1.5:5555` */
     private serial: string | undefined;
+    /** Last value written to `online` */
+    private online = false;
+    /** Set by `close()`: no more connects */
+    private closed = false;
+    /** The last connect failed: further failures are only logged as debug */
+    private connectFailed = false;
+    private reconnectTimer: ioBroker.Timeout | undefined;
     private errorStateCreated = false;
 
+    /**
+     * @param adapter the adapter instance
+     * @param entry the configuration of the device
+     * @param onConnectionChanged called whenever `isConnected` may have changed
+     */
     public constructor(
         private readonly adapter: ioBroker.Adapter,
         entry: FireTvDeviceConfig,
+        private readonly onConnectionChanged: () => void,
     ) {
         this.ip = entry.ip;
         this.name = entry.name;
@@ -53,29 +69,55 @@ export class FireTv {
                     buildChannelObject(parts[0]),
                 );
             }
-            await this.adapter.setObjectAsync(id, buildStateObject(def));
-            await this.adapter.setStateAsync(id, def.val, true);
+            if (await this.adapter.setObjectNotExistsAsync(id, buildStateObject(def))) {
+                await this.adapter.setStateAsync(id, def.val, true);
+            }
         }
     }
 
-    /** Connects to the device. Returns immediately, the connection is established in the background. */
-    public startClient(): void {
-        this.client = createClient({ bin: this.adapter.config.adbPath, host: '127.0.0.1' });
-        void this.connect(this.client);
+    /** True if `adb connect` succeeded and the device is online */
+    public get isConnected(): boolean {
+        return !!this.serial && this.online;
+    }
+
+    /**
+     * Connects to the device. Resolves after the first attempt, whether it succeeded or not; a failed attempt is
+     * repeated every 30 s.
+     */
+    public async startClient(): Promise<void> {
+        this.client ||= createClient({ bin: this.adapter.config.adbPath, host: '127.0.0.1' });
+        await this.connect();
+    }
+
+    /** Connects again in 30 s, unless a reconnect is already pending. */
+    public scheduleReconnect(): void {
+        if (this.closed || this.reconnectTimer) {
+            return;
+        }
+        this.reconnectTimer = this.adapter.setTimeout(() => {
+            this.reconnectTimer = undefined;
+            void this.connect();
+        }, RECONNECT_INTERVAL);
     }
 
     public close(): void {
+        this.closed = true;
+        if (this.reconnectTimer) {
+            this.adapter.clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = undefined;
+        }
         if (this.client && this.serial) {
             this.client.disconnect(this.serial).catch((err: Error) => {
                 this.adapter.log.debug(`Something went wrong:${err.message}`);
             });
-            // The adb server is not killed: it may be used by others, and adbkit starts it again on demand
-            this.client = undefined;
-            this.serial = undefined;
         }
+        // The adb server is not killed: it may be used by others, and adbkit starts it again on demand
+        this.client = undefined;
+        this.serial = undefined;
     }
 
     public async setOnline(online: boolean): Promise<void> {
+        this.online = !!online;
         await this.setValue('online', !!online);
     }
 
@@ -170,19 +212,49 @@ export class FireTv {
         return false;
     }
 
-    private async connect(client: Client): Promise<void> {
-        let serial: string;
+    private async connect(): Promise<void> {
+        const client = this.client;
+        if (this.closed || !client) {
+            return;
+        }
+        let serial: string | undefined;
+        let error = 'no device id';
         try {
             serial = await client.connect(this.ip, ADB_PORT);
         } catch (e) {
-            this.adapter.log.error(`can not connect to ${this.ip} Error=${(e as Error).message}`);
+            error = (e as Error).message;
+        }
+        if (this.closed || this.client !== client) {
             return;
         }
+
         if (!serial) {
-            this.adapter.log.error(`can not connect to ${this.ip} Error=no device`);
+            const message = `can not connect to ${this.ip} Error=${error}`;
+            if (this.connectFailed) {
+                // retried every 30 s while the device is unreachable
+                this.adapter.log.debug(message);
+            } else {
+                this.adapter.log.error(message);
+            }
+            this.connectFailed = true;
+            this.serial = undefined;
+            await this.setOnline(false);
+            this.onConnectionChanged();
+            this.scheduleReconnect();
             return;
+        }
+
+        if (this.connectFailed) {
+            this.adapter.log.info(`Connected to ${this.ip} again`);
+        }
+        this.connectFailed = false;
+        if (this.reconnectTimer) {
+            this.adapter.clearTimeout(this.reconnectTimer);
+            this.reconnectTimer = undefined;
         }
         this.serial = serial;
+        await this.setOnline(true);
+        this.onConnectionChanged();
 
         void client.getState(serial).then(
             state => {

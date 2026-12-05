@@ -1,6 +1,6 @@
 ![Logo](admin/firetv.png)
 
-### ioBroker.firetv 
+# ioBroker.firetv
 ![Number of Installations](http://iobroker.live/badges/firetv-community-installed.svg) ![Stable Version](http://iobroker.live/badges/firetv-community-stable.svg) 
 [![NPM version](https://img.shields.io/npm/v/iobroker.firetv.svg)](https://www.npmjs.com/package/iobroker.firetv)
 [![Tests](https://img.shields.io/travis/soef/iobroker.firetv/master.svg)](https://travis-ci.org/soef/iobroker.firetv)
@@ -20,10 +20,10 @@ E.g.:
 - reboot
 - excute shell commands
 
-#### Some Infos
+## Some Infos
 This adapter uses functions of the "Android Debug Bridge", known as "adb". Adb is part of the Android Developer SDK. Because Fire TV has an Android operating system, it can be controlled by adb.
 
-#### Requirements
+## Requirements
 
 To use this adapter, you have to install at least the adb packet of the Android SDK. In order not to install the complete Android SDK, you should install the *Minimal ADB and Fastboot*.
 

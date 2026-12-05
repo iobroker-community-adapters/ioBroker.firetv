@@ -20,7 +20,7 @@ Client.prototype.shellEx = function (id, command, cb) {
     //this.parent.shell.call( this, id, command, function (err, stream) {
     this.shell(id, command, function (err, stream) {
         if (err || !stream) {
-            return cb & cb(err, 0);
+            return cb && cb(err);
         }
         adb.util.readAll(stream, function (err, output) {
             if (err || !stream) {
@@ -46,17 +46,17 @@ Client.prototype.getIP = function (id, cb) {
     this.getProperties(id, (err, properties) => {
         let ip;
         if (!err && properties) {
-            ip = soef.getProp(properties, 'dhcp.eth0.ipaddress');
-            ip = ip || soef.getProp(properties, 'dhcp.wlan0.ipaddress');
+            // getProperties() returns a flat object: the keys contain the dots
+            ip = properties['dhcp.eth0.ipaddress'] || properties['dhcp.wlan0.ipaddress'];
             if (ip) {
-                return cb && cb(0, ip);
+                return cb && cb(ip);
             }
         }
         this.shellEx(id, 'ifconfig wlan0', (err, ar) => {
             if (err || !ar) {
                 return cb && cb('');
             }
-            ar.forEach(function (line) {
+            for (const line of ar) {
                 let a = line.trim().split('  ');
                 if (a && a.length) {
                     a = a[0].split(':');
@@ -67,7 +67,7 @@ Client.prototype.getIP = function (id, cb) {
                         }
                     }
                 }
-            });
+            }
             cb && cb('');
         });
     });
@@ -76,6 +76,7 @@ Client.prototype.getIP = function (id, cb) {
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 const fireTVs = {};
 let g_client;
+let g_tracker = null;
 const isWin = process.platform === 'win32';
 
 const knownAppPathes = {
@@ -97,7 +98,7 @@ const adapter = soef.Adapter(main, onStateChange, onUnload, onMessage, adapterNa
 ////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 
 const usedStateNames = {
-    online: { n: 'online', val: false, common: { write: false, min: false, max: true } },
+    online: { n: 'online', val: false, common: { write: false } },
     startApp: {
         n: 'startApp',
         val: '',
@@ -112,34 +113,34 @@ const usedStateNames = {
             desc: 'Can be an array of keys and delays. e.g.: 4000, DOWN, 100, DOWN, DOWN, LEFT, ENTER, 5000, LEFT',
         },
     },
-    reboot: { n: 'reboot', val: false, common: { min: false, max: true } },
-    screencap: { n: 'screencap', val: false, common: { min: false, max: true } },
+    reboot: { n: 'reboot', val: false, common: {} },
+    screencap: { n: 'screencap', val: false, common: {} },
     result: { n: 'result', val: '', common: { write: false } },
-    swapPower: { n: 'swapPower', val: false, common: { min: false, max: true } },
-    on: { n: 'on', val: false, common: { min: false, max: true } },
+    swapPower: { n: 'swapPower', val: false, common: {} },
+    on: { n: 'on', val: false, common: {} },
     state: { n: 'state', val: '', common: {} },
     shell: { n: 'shell', val: '', common: { desc: 'send an adb shell command' } },
     text: { n: 'text', val: '', common: { desc: 'send "text" to the device' } },
     sendevent: { n: 'sendevent', val: '', common: {} },
-    audioPlaying: { n: 'audioPlaying', val: false, common: { write: false, min: false, max: true } },
+    audioPlaying: { n: 'audioPlaying', val: false, common: { write: false } },
     updatePower: {
         n: 'updatePower',
         val: false,
-        common: { write: true, read: false, min: false, max: true, role: 'button' },
+        common: { write: true, read: false, role: 'button' },
     },
     updateAudio: { n: 'updateAudio', val: false, common: { write: true, read: false, role: 'button' } },
 
     //framebuffer:        { n: 'framebuffer', val: '',    common: { } },
 
-    enter: { n: 'keys.enter', val: false, common: { min: false, max: true, code: adb.Keycode.KEYCODE_ENTER } },
-    left: { n: 'keys.left', val: false, common: { min: false, max: true, code: adb.Keycode.KEYCODE_DPAD_LEFT } },
-    right: { n: 'keys.right', val: false, common: { min: false, max: true, code: adb.Keycode.KEYCODE_DPAD_RIGHT } },
-    up: { n: 'keys.up', val: false, common: { min: false, max: true, code: adb.Keycode.KEYCODE_DPAD_UP } },
-    down: { n: 'keys.down', val: false, common: { min: false, max: true, code: adb.Keycode.KEYCODE_DPAD_DOWN } },
-    home: { n: 'keys.home', val: false, common: { min: false, max: true, code: adb.Keycode.KEYCODE_HOME } },
-    back: { n: 'keys.back', val: false, common: { min: false, max: true, code: adb.Keycode.KEYCODE_BACK } },
-    menu: { n: 'keys.menu', val: false, common: { min: false, max: true, code: adb.Keycode.KEYCODE_MENU } },
-    escape: { n: 'keys.escape', val: false, common: { min: false, max: true, code: adb.Keycode.KEYCODE_ESCAPE } },
+    enter: { n: 'keys.enter', val: false, common: { code: adb.Keycode.KEYCODE_ENTER } },
+    left: { n: 'keys.left', val: false, common: { code: adb.Keycode.KEYCODE_DPAD_LEFT } },
+    right: { n: 'keys.right', val: false, common: { code: adb.Keycode.KEYCODE_DPAD_RIGHT } },
+    up: { n: 'keys.up', val: false, common: { code: adb.Keycode.KEYCODE_DPAD_UP } },
+    down: { n: 'keys.down', val: false, common: { code: adb.Keycode.KEYCODE_DPAD_DOWN } },
+    home: { n: 'keys.home', val: false, common: { code: adb.Keycode.KEYCODE_HOME } },
+    back: { n: 'keys.back', val: false, common: { code: adb.Keycode.KEYCODE_BACK } },
+    menu: { n: 'keys.menu', val: false, common: { code: adb.Keycode.KEYCODE_MENU } },
+    escape: { n: 'keys.escape', val: false, common: { code: adb.Keycode.KEYCODE_ESCAPE } },
 };
 for (const i in usedStateNames) {
     const o = usedStateNames[i];
@@ -165,7 +166,8 @@ function onStateChange(id, state) {
     const ftv = fireTVs[dcs.device];
     if (ftv) {
         if (ftv.onStateChange(dcs.channel, dcs.state, state.val) === true) {
-            ftv.dev.setImmediately(soef.ns.no(id), false);
+            // reset the button. dev.setImmediately() would prefix the device a second time
+            adapter.setState(id, false, true);
         }
     }
 }
@@ -209,8 +211,15 @@ function closeAllFireTVs() {
 }
 
 function onUnload(callback) {
-    closeAllFireTVs();
-    g_client.close();
+    try {
+        closeAllFireTVs();
+        if (g_tracker) {
+            g_tracker.end();
+            g_tracker = null;
+        }
+    } catch {
+        // ignore
+    }
     callback && callback();
 }
 
@@ -242,6 +251,7 @@ function trackDevices() {
     g_client
         .trackDevices()
         .then(function (tracker) {
+            g_tracker = tracker;
             tracker.on('add', function (device) {
                 set(device, true);
                 adapter.log.debug(`Device ${device.id} + type=${device.type} was plugged in`);
@@ -323,11 +333,7 @@ FireTV.prototype.close = function () {
         this.client.disconnect(this.client.id).catch(function (err) {
             adapter.log.debug(`Something went wrong:${err.message}`);
         });
-        this.client.kill(function (err) {
-            if (err) {
-                adapter.log(`error killing adb server: ${err.message}`);
-            }
-        });
+        // The adb server is not killed: it may be used by others and adbkit starts it on demand
         this.client = undefined;
     }
 };
@@ -482,14 +488,19 @@ FireTV.prototype.inputKeyevent = function (val) {
                 } else {
                     key = `input keyevent ${getKeyValue(v)}`;
                 }
-                //console.log('Sending: ' + key + ' i=' + i);
-                this.shell(key, _lines => {
+                const next = () => {
                     if (i < ar.length && ~~ar[i] > 0) {
                         doIt();
                     } else {
                         setTimeout(doIt, delay);
                     }
-                });
+                };
+                if (key) {
+                    this.shell(key, _lines => next());
+                } else {
+                    // "callback" only marks the position in `result`, there is nothing to send
+                    next();
+                }
             }
         }
         if (this.stopKeyevents) {

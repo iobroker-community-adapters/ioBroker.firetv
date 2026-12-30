@@ -40,6 +40,9 @@ The Fire TVs of an instance are listed in the device manager of admin (tab "Devi
 The web component `<iob-firetv-remote>` ("Fire TV remote") is a complete remote control: power, the navigation pad with OK, back, home, menu, rewind, play/pause, fast forward and the volume keys. vis-2, ioBroker.devices, Aura and admin offer it in their widget lists. In its settings select the instance and the Fire TV; the instance has to run to list the devices. The remote adapts to the size of its box and stands upright or lies side by side.
 
 ## Changelog
+
+### **WORK IN PROGRESS**
+- (copilot) Adapter requires node.js >= 22.22.2 now
 <!-- 
     ### **WORK IN PROGRESS** 
 -->
